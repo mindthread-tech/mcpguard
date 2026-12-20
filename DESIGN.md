@@ -227,3 +227,27 @@ Docker Compose, for the demo only (tests never need Docker, T1):
 Dashboard, SSO, approval step, PII scanning, several upstreams, stdio
 servers, multi-instance session state, hot reload of the policy file. Add each
 when a pilot user asks.
+
+## 9. Build and release
+
+The repository is `mindthread-tech/mcpguard` on GitHub, private. The setup
+follows `mindthread-factory`.
+
+- **CI** (`.github/workflows/ci.yml`): the K checks of `STYLE.md` on every pull
+  request and every push to `main`.
+- **Binaries** are named `dist/mcpguard-<os>-<arch>` and built with
+  `CGO_ENABLED=0` for `darwin/arm64`, `darwin/amd64`, `linux/arm64`,
+  `linux/amd64`.
+- **Image**: the root `Dockerfile` is `FROM scratch` and copies
+  `dist/mcpguard-linux-<arch>`, so the binary is built first, outside the
+  image, and building the image pulls nothing. The entrypoint is `/mcpguard`,
+  so a container command starts with the subcommand (`serve`, `mock`). The
+  image holds no shell, no policy and no data: the policy file is mounted at
+  `/etc/mcpguard/policy.yaml` and the audit database lives in a volume at
+  `/data`.
+- **Release** (`.github/workflows/release.yml`): a `v*` tag whose commit is on
+  `main` publishes a GitHub Release with the four binaries and
+  `checksums.txt`, and the image for `linux/amd64` and `linux/arm64`. The
+  image goes to `ghcr.io/mindthread-tech/mcpguard:<tag>` and is also attached
+  to the release as `mcpguard-image-linux-<arch>.tar.gz` (`docker load` reads
+  it), for machines where `docker pull` does not work.
