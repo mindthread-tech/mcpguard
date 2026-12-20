@@ -1,0 +1,19 @@
+window: 8h            # how long a user's session keeps a tag after it was last added
+users:
+  - name: alice
+    token: tok_alice_dev      # test value; ponytail: plain tokens in a file, hashed or OIDC later
+    role: admin
+  - name: bob
+    token: tok_bob_dev
+    role: support
+roles:
+  admin:
+    tools: ["*"]              # every declared tool
+  support:
+    tools: [ping, crm_read, web_fetch, email_send]
+tools:                        # a tool not declared here cannot be called by anyone
+  ping:       {tags: []}
+  crm_read:   {tags: [private]}
+  crm_delete: {tags: [private]}
+  web_fetch:  {tags: [untrusted]}
+  email_send: {tags: [external]}

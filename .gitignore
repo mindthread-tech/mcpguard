@@ -1,0 +1,4 @@
+/mcpguard
+/dist/
+*.db
+*.db-*

@@ -1,0 +1,77 @@
+# mcpguard demo mesh: one Consul dev server, and upstream, guard and rogue,
+# each with an Envoy sidecar sharing its network namespace. Only guard has an
+# intention to upstream (consul.hcl). Fixed IPs because Consul hands them to
+# Envoy as endpoints; they must match consul.hcl.
+#
+# Until the mcpguard binary exists, upstream, guard and rogue are stand-ins.
+# Lines marked SWAP: are the only ones the real binary changes.
+name: mcpguard
+
+x-mesh: &mesh # consul + envoy image (Dockerfile), for the server and sidecars
+  build: .
+  init: true
+
+x-sidecar: &sidecar
+  <<: *mesh
+  depends_on:
+    consul:
+      condition: service_healthy
+  environment:
+    CONSUL_HTTP_ADDR: http://10.47.11.2:8500
+    CONSUL_GRPC_ADDR: 10.47.11.2:8502
+
+services:
+  consul:
+    <<: *mesh
+    command: [agent, -dev, -client, 0.0.0.0, -config-file, /etc/consul.hcl]
+    volumes: [./consul.hcl:/etc/consul.hcl:ro]
+    ports: [127.0.0.1:8500:8500]
+    networks: {mesh: {ipv4_address: 10.47.11.2}}
+    healthcheck:
+      test: [CMD, consul, catalog, services] # fails until a leader is elected
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  upstream:
+    # SWAP: image: <the mcpguard image>
+    image: busybox:1.37.0-musl
+    init: true
+    # SWAP: command: [mcpguard, mock, --listen, 127.0.0.1:9001]
+    command: [sh, -c, "mkdir -p /www && echo upstream-stand-in > /www/mcp && exec httpd -f -p 127.0.0.1:9001 -h /www"]
+    networks: {mesh: {ipv4_address: 10.47.11.11}}
+
+  upstream-sidecar:
+    <<: *sidecar
+    command: [connect, envoy, -sidecar-for, upstream]
+    network_mode: service:upstream
+
+  guard:
+    # SWAP: image: <the mcpguard image>
+    image: curlimages/curl:8.24.0
+    init: true
+    # SWAP: command: [mcpguard, serve, --listen, 0.0.0.0:8080, --upstream, http://127.0.0.1:9101/mcp, --consul, http://consul:8500, --policy, <path to policy.yaml>, --db, <path to audit.db>]
+    command: [tail, -f, /dev/null]
+    ports: [127.0.0.1:8080:8080]
+    networks: {mesh: {ipv4_address: 10.47.11.12}}
+
+  guard-sidecar:
+    <<: *sidecar
+    command: [connect, envoy, -sidecar-for, guard] # upstream on 127.0.0.1:9101
+    network_mode: service:guard
+
+  rogue:
+    image: curlimages/curl:8.24.0
+    init: true
+    command: [tail, -f, /dev/null]
+    networks: {mesh: {ipv4_address: 10.47.11.13}}
+
+  rogue-sidecar:
+    <<: *sidecar
+    command: [connect, envoy, -sidecar-for, rogue] # also 127.0.0.1:9101, but no intention
+    network_mode: service:rogue
+
+networks:
+  mesh:
+    ipam:
+      config: [{subnet: 10.47.11.0/24}]
