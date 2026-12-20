@@ -3,13 +3,18 @@
 # intention to upstream (consul.hcl). Fixed IPs because Consul hands them to
 # Envoy as endpoints; they must match consul.hcl.
 #
-# Until the mcpguard binary exists, upstream, guard and rogue are stand-ins.
-# Lines marked SWAP: are the only ones the real binary changes.
+# upstream and guard run the mcpguard image (root Dockerfile, FROM scratch).
+# It copies dist/mcpguard-linux-<arch>, so build that binary first;
+# verify.sh and demo.sh do. rogue is a plain curl container.
 name: mcpguard
 
 x-mesh: &mesh # consul + envoy image (Dockerfile), for the server and sidecars
   build: .
   init: true
+
+x-mcpguard: &mcpguard # entrypoint /mcpguard: commands start with the subcommand
+  image: ghcr.io/mindthread-tech/mcpguard:dev
+  pull_policy: never # built locally by the guard service, never pulled
 
 x-sidecar: &sidecar
   <<: *mesh
@@ -34,11 +39,11 @@ services:
       retries: 60
 
   upstream:
-    # SWAP: image: <the mcpguard image>
-    image: busybox:1.37.0-musl
-    init: true
-    # SWAP: command: [mcpguard, mock, --listen, 127.0.0.1:9001]
-    command: [sh, -c, "mkdir -p /www && echo upstream-stand-in > /www/mcp && exec httpd -f -p 127.0.0.1:9001 -h /www"]
+    <<: *mcpguard
+    command: [mock, --listen, 127.0.0.1:9001]
+    environment:
+      # Fake test value, not a secret. The guard holds the same one.
+      MCPGUARD_MOCK_TOKEN: &upstream-token tok_upstream_dev_fake
     networks: {mesh: {ipv4_address: 10.47.11.11}}
 
   upstream-sidecar:
@@ -47,11 +52,12 @@ services:
     network_mode: service:upstream
 
   guard:
-    # SWAP: image: <the mcpguard image>
-    image: curlimages/curl:8.24.0
-    init: true
-    # SWAP: command: [mcpguard, serve, --listen, 0.0.0.0:8080, --upstream, http://127.0.0.1:9101/mcp, --consul, http://consul:8500, --policy, <path to policy.yaml>, --db, <path to audit.db>]
-    command: [tail, -f, /dev/null]
+    <<: *mcpguard
+    build: .. # the root Dockerfile
+    command: [serve, --listen, 0.0.0.0:8080, --upstream, http://127.0.0.1:9101/mcp, --consul, http://consul:8500, --policy, /etc/mcpguard/policy.yaml, --db, /data/audit.db]
+    environment:
+      MCPGUARD_UPSTREAM_TOKEN: *upstream-token
+    volumes: [../policy.yaml:/etc/mcpguard/policy.yaml:ro, audit:/data]
     ports: [127.0.0.1:8080:8080]
     networks: {mesh: {ipv4_address: 10.47.11.12}}
 
@@ -75,3 +81,7 @@ networks:
   mesh:
     ipam:
       config: [{subnet: 10.47.11.0/24}]
+
+volumes:
+  audit: # the guard's audit database
+
